@@ -1,103 +1,125 @@
 # Advanced Chatbot
 
-Advanced Chatbot is a full-stack Next.js application with local LLM chat via Ollama, JWT-based authentication, multi-session conversation history, model installation from the UI, stream cancellation (Stop button), and lazy-loaded message history.
+Advanced Chatbot is a full-stack Next.js application with local LLM chat via Ollama, JWT-based authentication, multi-session conversation history, PostgreSQL persistence, model installation from the UI, stream cancellation (Stop button), and lazy-loaded message history.
 
 ## Highlights
 
-- Secure auth with register/login and JWT verification.
-- Multi-chat sessions with per-session model selection.
-- Streaming model responses (SSE-style chunks in the UI).
-- Stop response while generating.
-- Incremental chat history loading as the user scrolls upward.
-- Mobile-responsive chat layout with collapsible sidebar.
-- SQLite persistence using Node's built-in `node:sqlite` (no native `sqlite3` dependency).
+* Secure auth with register/login and JWT verification.
+* Multi-chat sessions with per-session model selection.
+* Streaming model responses (SSE-style chunks in the UI).
+* Stop response while generating.
+* Incremental chat history loading as the user scrolls upward.
+* Mobile-responsive chat layout with collapsible sidebar.
+* PostgreSQL persistence for production-ready scalability.
+* Compatible with managed PostgreSQL providers (Neon, Supabase, Railway, Render, AWS RDS, etc.).
 
 ## Tech Stack
 
-- Next.js 16 (App Router)
-- React 19 + TypeScript
-- Tailwind CSS 4
-- SQLite via `node:sqlite`
-- Auth: `jose` (JWT) + `bcryptjs`
-- Model backend: Ollama (`/api/chat`, `/api/tags`, `/api/pull`)
+* Next.js 16 (App Router)
+* React 19 + TypeScript
+* Tailwind CSS 4
+* PostgreSQL
+* pg
+* Auth: jose (JWT) + bcryptjs
+* Model backend: Ollama (`/api/chat`, `/api/models`, `/api/tags`, `/api/pull`)
 
 ## Requirements
 
-- Node.js 22.17+ (recommended)
-- npm 10+
-- Ollama installed and running locally
+* Node.js 22.17+ (recommended)
+* npm 10+
+* PostgreSQL 15+ (recommended)
+* Ollama installed and running locally
 
 ## Quick Start
 
-1. Install dependencies:
+### 1. Install dependencies
 
 ```bash
 npm install
 ```
 
-2. Create `.env.local` in the project root:
+### 2. Create `.env.local`
 
 ```env
 JWT_SECRET=replace-with-a-long-random-secret
 OLLAMA_URL=http://localhost:11434
+
+DATABASE_URL=postgres://USER:PASSWORD@HOST:5432/chatbot
 ```
 
-If you are migrating to Postgres, add a `DATABASE_URL` pointing to your managed Postgres instance, for example:
+Example:
 
 ```env
-DATABASE_URL=postgres://USER:PASSWORD@HOST:5432/DATABASE_NAME
+DATABASE_URL=postgres://postgres:password@localhost:5432/chatbot
 ```
 
-3. Start Ollama:
+### 3. Start PostgreSQL
+
+Ensure your PostgreSQL instance is running and the database exists.
+
+Example:
+
+```sql
+CREATE DATABASE chatbot;
+```
+
+### 4. Start Ollama
 
 ```bash
 ollama serve
 ```
 
-4. Pull at least one model (example):
+### 5. Pull at least one model
 
 ```bash
 ollama pull llama3
 ```
 
-5. Start the app:
+### 6. Start the app
 
 ```bash
 npm run dev
 ```
 
-6. Open `http://localhost:3000`, register an account, then start chatting.
+### 7. Open the application
+
+Visit:
+
+```text
+http://localhost:3000
+```
+
+Register an account and start chatting.
 
 ## Available Scripts
 
-- `npm run dev`: start development server
-- `npm run build`: production build
-- `npm run start`: run built app
-- `npm run lint`: run ESLint
+* `npm run dev` — Start development server
+* `npm run build` — Create production build
+* `npm run start` — Run production build
+* `npm run lint` — Run ESLint
 
 ## Project Structure
 
 ```text
 advanced-chatbot/
-	src/
-		app/
-			api/
-				auth/
-				models/
-				sessions/
-			chat/
-			login/
-			register/
-			globals.css
-			layout.tsx
-			page.tsx
-		lib/
-			auth.ts
-			db.ts
-		types/
-			node-sqlite.d.ts
-	data/
-		chatbot.db (generated at runtime)
+├── src/
+│   ├── app/
+│   │   ├── api/
+│   │   │   ├── auth/
+│   │   │   ├── models/
+│   │   │   └── sessions/
+│   │   ├── chat/
+│   │   ├── login/
+│   │   ├── register/
+│   │   ├── globals.css
+│   │   ├── layout.tsx
+│   │   └── page.tsx
+│   ├── lib/
+│   │   ├── auth.ts
+│   │   ├── db.ts
+│   │   └── schema.ts
+│   └── types/
+└── README.md
 ```
 
 ## How It Works
@@ -105,48 +127,62 @@ advanced-chatbot/
 ### Authentication Flow
 
 1. User registers or logs in.
-2. Server hashes passwords (`bcryptjs`) and signs JWT (`jose`).
-3. Client stores token in `localStorage`.
-4. Client sends `Authorization: Bearer <token>` to protected API routes.
-5. Server verifies token in `getUserFromRequest`.
+2. Passwords are hashed using bcryptjs.
+3. JWT tokens are signed using jose.
+4. Client stores token and includes it in requests.
+5. Protected routes verify the JWT and load the authenticated user.
 
 ### Chat Flow
 
 1. User sends a message in an active session.
-2. API stores the user message in SQLite.
-3. API loads session history and forwards it to Ollama `/api/chat` with `stream: true`.
-4. Server streams chunks back to client as `data: {...}` events.
-5. UI renders response progressively.
-6. On completion (or stop), assistant output is persisted.
+2. API stores the message in PostgreSQL.
+3. Session history is loaded from PostgreSQL.
+4. History is forwarded to Ollama `/api/chat` with streaming enabled.
+5. Ollama response chunks are streamed back to the client.
+6. UI renders content progressively.
+7. Final assistant response is persisted.
 
 ### Stop Generation
 
-- Client side: an `AbortController` cancels the request when user clicks Stop.
-- Server side: request abort propagates to the upstream Ollama fetch, halting model generation cleanly.
+* Client-side AbortController cancels the active request.
+* Abort signal propagates to Ollama.
+* Generation stops immediately.
+* Partial output is handled gracefully.
 
 ### Lazy History Loading
 
-- Initial load fetches the latest page of messages (`limit=30`).
-- When user scrolls near top, UI requests older messages with a cursor (`before=<oldestMessageId>`).
-- API returns:
-	- `messages`: chronologically ordered page
-	- `hasMore`: whether additional older records exist
-	- `nextCursor`: id for next page query
+* Initial request loads the latest messages.
+* Older messages are fetched on scroll.
+* Cursor-based pagination keeps queries efficient.
+
+Response format:
+
+```json
+{
+  "messages": [],
+  "hasMore": true,
+  "nextCursor": 101
+}
+```
 
 ## API Reference
 
-All protected routes require `Authorization: Bearer <token>`.
+All protected routes require:
+
+```http
+Authorization: Bearer <token>
+```
 
 ### Auth
 
-#### `POST /api/auth/register`
+#### POST `/api/auth/register`
 
 Request:
 
 ```json
 {
-	"username": "alice",
-	"password": "strongpassword"
+  "username": "alice",
+  "password": "strongpassword"
 }
 ```
 
@@ -154,19 +190,19 @@ Response:
 
 ```json
 {
-	"token": "<jwt>",
-	"username": "alice"
+  "token": "<jwt>",
+  "username": "alice"
 }
 ```
 
-#### `POST /api/auth/login`
+#### POST `/api/auth/login`
 
 Request:
 
 ```json
 {
-	"username": "alice",
-	"password": "strongpassword"
+  "username": "alice",
+  "password": "strongpassword"
 }
 ```
 
@@ -174,179 +210,253 @@ Response:
 
 ```json
 {
-	"token": "<jwt>",
-	"username": "alice"
+  "token": "<jwt>",
+  "username": "alice"
 }
 ```
 
-#### `GET /api/auth/me`
+#### GET `/api/auth/me`
 
 Response:
 
 ```json
 {
-	"userId": 1,
-	"username": "alice"
+  "userId": 1,
+  "username": "alice"
 }
 ```
 
-### Sessions
+## Sessions
 
-#### `GET /api/sessions`
+### GET `/api/sessions`
 
-Returns all sessions for current user ordered by most recently updated.
+Returns all user sessions ordered by latest activity.
 
-#### `POST /api/sessions`
+### POST `/api/sessions`
 
 Request:
 
 ```json
 {
-	"model": "llama3"
+  "model": "llama3"
 }
 ```
 
 Creates a new session.
 
-#### `GET /api/sessions/:id`
+### GET `/api/sessions/:id`
 
-Returns one session.
+Returns a session.
 
-#### `PUT /api/sessions/:id`
+### PUT `/api/sessions/:id`
 
-Request can include `title` and/or `model`.
+Updates title and/or model.
 
-#### `DELETE /api/sessions/:id`
+### DELETE `/api/sessions/:id`
 
 Deletes session and associated messages.
 
-### Messages
+## Messages
 
-#### `GET /api/sessions/:id/messages?limit=30&before=123`
+### GET `/api/sessions/:id/messages`
 
-Query params:
+Parameters:
 
-- `limit` (optional): page size, min 1, max 100
-- `before` (optional): fetch records with id lower than this cursor
+```text
+limit=30
+before=123
+```
 
 Response:
 
 ```json
 {
-	"messages": [
-		{
-			"id": 101,
-			"session_id": "...",
-			"role": "user",
-			"content": "Hello",
-			"created_at": "2026-04-09 12:00:00"
-		}
-	],
-	"hasMore": true,
-	"nextCursor": 101
+  "messages": [
+    {
+      "id": 101,
+      "session_id": "uuid",
+      "role": "user",
+      "content": "Hello",
+      "created_at": "2026-04-09T12:00:00.000Z"
+    }
+  ],
+  "hasMore": true,
+  "nextCursor": 101
 }
 ```
 
-#### `POST /api/sessions/:id/messages`
+### POST `/api/sessions/:id/messages`
 
 Request:
 
 ```json
 {
-	"content": "Explain transformers in simple terms"
+  "content": "Explain transformers in simple terms"
 }
 ```
 
 Response type:
 
-- `text/event-stream`
+```text
+text/event-stream
+```
 
-Event format:
+Events:
 
-- `data: {"content":"..."}` for streamed chunks
-- `data: [DONE]` when complete
+```text
+data: {"content":"chunk"}
 
-### Models
+data: [DONE]
+```
 
-#### `GET /api/models`
+## Models
 
-Returns installed models from Ollama and a filtered list of popular models not yet installed.
+### GET `/api/models`
 
-#### `POST /api/models/:name/install`
+Returns:
 
-Starts model download/pull through Ollama and streams progress events.
+* Installed Ollama models
+* Recommended models not yet installed
+
+### POST `/api/models/:name/install`
+
+Starts model download and streams installation progress.
 
 ## Database Schema
 
-The app auto-creates and migrates the SQLite database on startup at `data/chatbot.db`.
+The application automatically creates and migrates tables on startup.
 
-Tables:
+### users
 
-- `users`
-	- `id` (PK)
-	- `username` (UNIQUE)
-	- `password_hash`
-	- `created_at`
-- `sessions`
-	- `id` (UUID text PK)
-	- `user_id` (FK users.id)
-	- `title`
-	- `model`
-	- `created_at`
-	- `updated_at`
-- `messages`
-	- `id` (PK)
-	- `session_id` (FK sessions.id, cascade delete)
-	- `role` (`user` | `assistant` | `system`)
-	- `content`
-	- `created_at`
+| Column        | Type               |
+| ------------- | ------------------ |
+| id            | SERIAL PRIMARY KEY |
+| username      | TEXT UNIQUE        |
+| password_hash | TEXT               |
+| created_at    | TIMESTAMP          |
 
-## Configuration Notes
+### sessions
 
-- `next.config.ts` uses:
+| Column     | Type             |
+| ---------- | ---------------- |
+| id         | UUID PRIMARY KEY |
+| user_id    | INTEGER          |
+| title      | TEXT             |
+| model      | TEXT             |
+| created_at | TIMESTAMP        |
+| updated_at | TIMESTAMP        |
 
-```ts
-serverExternalPackages: ['node:sqlite']
+### messages
+
+| Column     | Type                  |
+| ---------- | --------------------- |
+| id         | BIGSERIAL PRIMARY KEY |
+| session_id | UUID                  |
+| role       | TEXT                  |
+| content    | TEXT                  |
+| created_at | TIMESTAMP             |
+
+## PostgreSQL Notes
+
+### Recommended Indexes
+
+```sql
+CREATE INDEX idx_sessions_user_id
+ON sessions(user_id);
+
+CREATE INDEX idx_messages_session_id
+ON messages(session_id);
+
+CREATE INDEX idx_messages_created_at
+ON messages(created_at);
 ```
 
-This prevents bundling issues with Node built-in SQLite in server runtime.
+### UUID Support
+
+```sql
+CREATE EXTENSION IF NOT EXISTS pgcrypto;
+```
+
+Recommended session ID column:
+
+```sql
+id UUID PRIMARY KEY DEFAULT gen_random_uuid()
+```
 
 ## Troubleshooting
 
-### 1) "Cannot connect to Ollama"
+### Cannot connect to Ollama
 
-- Ensure Ollama is running: `ollama serve`
-- Verify `OLLAMA_URL` in `.env.local`
-- Check model exists: `ollama list`
+Check:
 
-### 2) Auth always returns Unauthorized
+```bash
+ollama serve
+```
 
-- Confirm token is present in browser localStorage.
-- Confirm API calls include `Authorization: Bearer <token>`.
-- Set a stable `JWT_SECRET` and restart dev server.
+Verify:
 
-### 3) No model available in selector
+```bash
+ollama list
+```
 
-- Install model using UI or CLI (`ollama pull <model>`).
-- Refresh models list by reloading page.
+Confirm:
 
-### 4) SQLite issues on older Node versions
+```env
+OLLAMA_URL=http://localhost:11434
+```
 
-- Upgrade to Node 22+.
-- This project intentionally uses `node:sqlite` (not native `sqlite3`).
+### Database connection failed
+
+Verify:
+
+```env
+DATABASE_URL=postgres://USER:PASSWORD@HOST:5432/chatbot
+```
+
+Ensure PostgreSQL is running and accessible.
+
+### Unauthorized responses
+
+Verify:
+
+* JWT secret is configured.
+* Token is being sent in Authorization header.
+* Token has not expired.
+
+### No models available
+
+Install a model:
+
+```bash
+ollama pull llama3
+```
+
+Refresh the page afterward.
 
 ## Security Notes
 
-- Passwords are hashed with bcrypt.
-- JWT is stateless and currently stored in localStorage for simplicity.
-- For production hardening, consider HttpOnly cookies, CSRF protection, and rate limiting.
+* Passwords are hashed with bcryptjs.
+* JWT authentication is stateless.
+* PostgreSQL uses parameterized queries to prevent SQL injection.
+
+For production deployments, consider:
+
+* HttpOnly cookie authentication
+* CSRF protection
+* Request rate limiting
+* Refresh token rotation
+* Audit logging
 
 ## Future Improvements
 
-- Refresh token rotation.
-- Message-level edit/retry and branch conversations.
-- Server-side request rate limiting.
-- Better model health checks and retry UX.
+* Refresh token rotation
+* Message edit/retry
+* Branch conversations
+* Rate limiting
+* Better model health monitoring
+* Usage analytics
+* Team workspaces
+* Shared conversations
 
 ## License
 
